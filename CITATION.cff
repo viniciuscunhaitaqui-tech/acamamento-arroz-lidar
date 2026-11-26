@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Se usar este código, cite-o como indicado abaixo."
+type: software
+title: "Detecção e predição do acamamento em arroz irrigado com LiDAR e imagens multiespectrais embarcados em VANT"
+version: "1.0"
+license: MIT
+repository-code: "https://github.com/viniciuscunhaitaqui-tech/acamamento-arroz-lidar"
+authors:
+  - family-names: Bianchin
+    given-names: "Luka da Costa"
+    affiliation: "Universidade Federal do Pampa (UNIPAMPA)"
+  - family-names: Cunha
+    given-names: "Vinícius dos Santos"
+    affiliation: "Universidade Federal do Pampa (UNIPAMPA)"
+    orcid: "https://orcid.org/0000-0002-8022-6821"
+keywords:
+  - acamamento
+  - arroz irrigado
+  - LiDAR
+  - VANT
+  - sensoriamento remoto
+  - agricultura de precisão

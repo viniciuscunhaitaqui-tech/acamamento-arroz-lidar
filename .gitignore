@@ -1,0 +1,11 @@
+# Dados brutos e saídas (grandes demais para o GitHub)
+dados/**
+!dados/LEIAME.md
+*.las
+*.laz
+*.tif
+
+# Arquivos do R
+.Rhistory
+.RData
+.Rproj.user/
