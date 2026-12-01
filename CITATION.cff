@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "Se usar este código, cite-o como indicado abaixo."
 type: software
 title: "Detecção e predição do acamamento em arroz irrigado com LiDAR e imagens multiespectrais embarcados em VANT"
-version: "1.0"
+version: "1.1"
 license: MIT
 repository-code: "https://github.com/viniciuscunhaitaqui-tech/acamamento-arroz-lidar"
 authors:
