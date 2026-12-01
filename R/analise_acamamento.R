@@ -11,7 +11,7 @@
 # Etapas
 #   0. Pacotes, caminhos e parâmetros
 #   1. Nuvens LiDAR -> rasters de métricas (grade comum de 0,5 m)
-#   2. Checagem da densidade de pontos por célula
+#   2. Densidade de pontos por voo (Tabela 14)
 #   3. Checagem da consistência vertical entre voos (pontos de solo)
 #   4. Série de Δh entre voos consecutivos
 #   5. Máscara de taipas e canais (top-hat morfológico) + Δh mascarados
@@ -19,13 +19,16 @@
 #   7. Detecção por limiar + área acamada
 #   8. Taxa de falso alarme no intervalo-controle
 #   9. Validação com a fotointerpretação de 27/02
-#  10. Teste de registro residual (deslocar a referência e buscar o melhor F1)
-#  11. Comparação das métricas (z_p50 x dsm_p95) e figura de F1 por limiar
-#  12. Acamamento x produtividade nos 30 pontos de colheita (descritivo)
-#  13. Geometria de varredura (ângulo do LiDAR) x erros da detecção
+#  10. Teste de registro residual (deslocar a referência e buscar o melhor F1) + figura
+#  11. Comparação das métricas (z_p50 x dsm_p95), figura de F1 por limiar e
+#      Tabelas 16 e 17 (validação e matriz de confusão)
+#  12. Acamamento x produtividade nos 30 pontos de colheita (descritivo + Spearman)
+#  13. Geometria de varredura (ângulo do LiDAR) x erros da detecção + horário do voo
 #  14. Classificação supervisionada multiespectral (27/02) x LiDAR
 #  15. Predição do acamamento: a partir de quando é possível? (datas de corte)
 #  15b. Robustez da predição (blocos maiores e modelo só com posição)
+#  15c. Figuras do d de Cohen (espectral e LiDAR)
+#  15d. Figura da AUC por data de corte
 #
 # As métricas de cada voo são COTAS (altitude); não há modelo digital do
 # terreno. Só a diferença entre voos (Δh) equivale a variação de altura do
@@ -133,21 +136,34 @@ for (f in arquivos_las) {
 }
 
 
-# ---- 2. Densidade de pontos por célula --------------------------------------
+# ---- 2. Densidade de pontos por voo (Tabela 14) -----------------------------
 # Critério: 8 pontos por CÉLULA (não por m²). Com célula de 0,25 m², equivale
 # a ~32 pontos/m².
-dens <- t(sapply(names(voos_dsm), function(v) {
+# Usa a camada n dos rasters de métricas: pontos que entraram na análise
+# (recorte + filtro de ruído), contados só dentro do contorno da lavoura.
+dens <- do.call(rbind, lapply(names(voos_dsm), function(v) {
   n      <- rast(file.path(pasta_out, voos_dsm[[v]]))[["n"]]
   dentro <- rasterize(roi_v, n)
   x      <- values(n)[values(dentro) == 1 & !is.na(values(dentro))]
-  c(mediana_n   = median(x, na.rm = TRUE),
-    p05_n       = unname(quantile(x, 0.05, na.rm = TRUE)),
-    pct_vazias  = mean(is.na(x)) * 100,
-    pct_abaixo8 = mean(x < 8, na.rm = TRUE) * 100)
+  x0     <- ifelse(is.na(x), 0, x)                  # célula vazia = 0 pontos
+  area_m2 <- length(x0) * prod(res(n))
+  data.frame(voo          = v,
+             res_m        = res(n)[1],              # confere a resolução: deve ser 0.5
+             total_pontos = sum(x0),
+             pontos_m2    = sum(x0) / area_m2,
+             mediana_cel  = median(x, na.rm = TRUE),  # pontos por célula
+             p05_cel      = unname(quantile(x, 0.05, na.rm = TRUE)),
+             pct_vazias   = 100 * mean(is.na(x)),
+             pct_abaixo8  = 100 * mean(x0 < 8))     # vazias contam como < 8
 }))
-print(round(dens, 1))
-write.csv(dens, file.path(pasta_out, "densidade_por_voo.csv"))
-# Resultado obtido: densidade adequada em todos os voos.
+dens$usado <- dens$voo %in% usar                    # 03/12 e 23/01 = FALSE
+print(dens, digits = 3)
+write.csv(dens, file.path(pasta_out, "densidade_por_voo.csv"), row.names = FALSE)
+
+# Conferência: com célula de 0,5 m, mediana_cel deve ficar perto de pontos_m2 * 0,25
+cbind(dens$voo, round(dens$pontos_m2 * 0.25), dens$mediana_cel)
+# Resultado obtido: 362 a 466 pontos/m² nos voos usados (mediana de 89 a 118
+# pontos por célula); o voo de 03/12 teve 224 pontos/m² e foi excluído.
 
 
 # ---- 3. Consistência vertical entre voos (pontos de solo) -------------------
@@ -438,6 +454,31 @@ points(melhor$dx, melhor$dy, pch = 1, cex = 2)    # o = melhor posição
 # o F1. Reportar as duas versões e conferir se o deslocamento ótimo bate com o
 # resíduo medido nos pontos homólogos (~0,75 m).
 
+# Figura: F1 em função do deslocamento da referência. Lê o CSV, para poder
+# refazer a figura sem recalcular as 169 posições.
+grade  <- read.csv(file.path(pasta_dh, "registro_residual_f1.csv"))
+melhor <- grade[which.max(grade$f1), ]
+range(grade$f1)                                   # F1 mínimo e máximo
+desl_f <- sort(unique(grade$dx))
+m_f1 <- matrix(NA, length(desl_f), length(desl_f))
+m_f1[cbind(match(grade$dx, desl_f), match(grade$dy, desl_f))] <- grade$f1
+fig_registro <- function() {
+  par(mar = c(4.5, 4.5, 1, 1), pty = "s")
+  image(desl_f, desl_f, m_f1, col = hcl.colors(50, "Greens", rev = TRUE), las = 1,
+        xlab = "Deslocamento da refer\u00eancia em x (m)",
+        ylab = "Deslocamento da refer\u00eancia em y (m)")
+  contour(desl_f, desl_f, m_f1, add = TRUE, nlevels = 8, labcex = 0.7, col = "grey30")
+  points(0, 0, pch = 3, cex = 2, lwd = 2)                       # + posição original
+  points(melhor$dx, melhor$dy, pch = 1, cex = 2.6, lwd = 2)     # o maior F1
+}
+fig_registro()
+png(file.path(pasta_out, "fig_registro_residual.png"), width = 1800, height = 1800, res = 300)
+fig_registro()
+dev.off()
+par(pty = "m")
+# Resultado obtido: maior F1 (0,69) na posição original (0, 0); cai até ~0,30
+# nos maiores deslocamentos, mais devagar na direção NW-SE das faixas.
+
 
 # ---- 11. Comparação das métricas e figura de F1 por limiar --------------------
 # Junta os CSVs de validação e de falso alarme das duas métricas (pastas "dh" e
@@ -500,6 +541,30 @@ desenhar()                                                      # no arquivo
 dev.off()
 
 
+# Tabelas 16 e 17: platô de limiares, as duas métricas, com e sem faixa de borda
+comp_t <- read.csv(file.path(pasta_out, "comparacao_metricas.csv"))
+comp_t$limiar_cm <- round(comp_t$limiar_cm, 1)
+comp_t <- comp_t[comp_t$limiar_cm %in% c(-5, -2.5), ]
+comp_t <- comp_t[order(comp_t$metrica != "z_p50", comp_t$limiar_cm, -comp_t$borda_excl_m), ]
+
+t16 <- comp_t[, c("metrica", "limiar_cm", "borda_excl_m", "prec_usuario",
+                  "prec_produtor", "f1", "kappa", "area_ha", "falso_alarme_m2")]
+num <- sapply(t16, is.numeric)
+t16[num] <- lapply(t16[num], round, 2)   # arredonda (não trunca)
+print(t16, row.names = FALSE)
+write.csv2(t16, file.path(pasta_out, "tabela16.csv"), row.names = FALSE)
+
+t17 <- comp_t[, c("metrica", "limiar_cm", "borda_excl_m", "n_celulas",
+                  "exatidao_global", "vp", "fp", "fn", "vn")]
+pct <- c("vp", "fp", "fn", "vn")
+t17[pct] <- round(100 * t17[pct] / t17$n_celulas, 2)   # % das células
+t17$exatidao_global <- round(100 * t17$exatidao_global, 2)
+print(t17, row.names = FALSE)
+write.csv2(t17, file.path(pasta_out, "tabela17.csv"), row.names = FALSE)
+# Resultado obtido: z_p50 a -5 cm com o maior F1 (0,84 com borda de 1 m; 0,69
+# sem borda) e falso alarme nulo; comissão de 0,17% e omissão de 0,80% das células.
+
+
 # ---- 12. Acamamento x produtividade nos 30 pontos ----------------------------
 # Para cada ponto de colheita: fração da vizinhança acamada (LiDAR e foto) em
 # raios de 2 m e 5 m (cobre o erro do GNSS sem correção, 3-5 m).
@@ -532,6 +597,12 @@ print(tab_prod, digits = 2)
 table(tab_prod$classe)
 aggregate(prod ~ classe, data = tab_prod, FUN = median)   # mediana por classe
 write.csv(tab_prod, file.path(pasta_out, "acamamento_x_produtividade.csv"), row.names = FALSE)
+
+# Correlação de Spearman entre produtividade e fração acamada no raio de 5 m
+cor(tab_prod$prod, tab_prod$acam_lidar_5m, method = "spearman")
+cor(tab_prod$prod, tab_prod$acam_foto_5m,  method = "spearman")
+# Resultado obtido: 0,01 (LiDAR) e 0,10 (fotointerpretação): sem relação
+# monótona; com 4 pontos por classe, a análise é só descritiva.
 
 # Figura: produtividade x área acamada em volta de cada ponto
 cores_cl <- c(nao = "grey60", borda = "#7fbf7b", forte = "#1b7837")
@@ -571,6 +642,15 @@ library(data.table)
 arq27 <- list.files(pasta_las, pattern = "27\\.02\\.26.*\\.la[sz]$", full.names = TRUE)
 las27 <- readLAS(arq27, select = "xyzt")
 st_crs(las27) <- epsg
+
+# Horário do voo (usado na estimativa da sombra na ortofoto): tempo GPS -> hora local
+t_voo <- range(las27@data$gpstime)
+gps0  <- as.POSIXct("1980-01-06", tz = "UTC")
+utc   <- if (max(t_voo) > 1e8) gps0 + t_voo + 1e9 - 18 else      # tempo GPS padrão ajustado
+         as.POSIXct("2026-02-22", tz = "UTC") + t_voo - 18          # segundos da semana GPS
+format(utc, tz = "America/Sao_Paulo")
+# Resultado obtido: voo LiDAR de 10:09 a 10:27; o multiespectral foi voado antes
+# (~09:00-09:30), com o sol a 31-38° de elevação -> sombra de 0,4 a 0,8 m.
 
 # 1. Trajetória aproximada: centro dos pontos a cada 0,2 s (nuvem inteira)
 janela <- 0.2
@@ -627,6 +707,17 @@ boxplot(cross_med ~ classe, data = droplevels(tab_geo[tab_geo$classe != "VN", ])
         col = c("#2166ac", "#d6604d", "#1b7837"), outline = FALSE,
         ylab = "Distância transversal média ao drone (m)", xlab = "")
 abline(h = 0, lty = 3)
+
+
+# Resumo por classe (mediana de cada medida e nº de células)
+geo_tab <- aggregate(cbind(cross_med, cross_abs, frac_ene) ~ classe, data = tab_geo, FUN = median)
+geo_tab$n_celulas <- as.vector(table(tab_geo$classe)[as.character(geo_tab$classe)])
+print(geo_tab, digits = 3)
+write.csv(geo_tab, file.path(pasta_dh, "geometria_varredura_resumo.csv"), row.names = FALSE)
+# O p-valor do Wilcoxon acima não é usado: células vizinhas são autocorrelacionadas.
+# Resultado obtido: medianas de -0,5 m (omissão) e +1,7 m (comissão), com
+# distribuições quase sobrepostas; obliquidade de ~30 m em todas as classes.
+# A hipótese geométrica não se sustenta.
 
 
 # ---- 14. Classificação supervisionada multiespectral x LiDAR (27/02) ----------
@@ -988,3 +1079,113 @@ for (tam in c(50, 100, 150)) {
 base$fold <- refaz_folds(tam_bloco2)        # volta aos blocos da seção 15 (150 m)
 print(rob, digits = 3)
 write.csv(rob, file.path(pasta_out, "predicao_robustez_blocos.csv"), row.names = FALSE)
+
+
+# ---- 15c. Figuras do d de Cohen (espectral e LiDAR) ----------------------------
+# Rodar depois da seção 15 (que grava d_cohen_por_data_largo.csv). Mesmo padrão
+# gráfico das outras figuras do script (R base, PNG a 300 dpi).
+#   Figura A: NDVI, NDRE e textura do NIR por data de corte
+#   Figura B: métricas LiDAR por VOO (cada valor aparece uma vez; nas datas de
+#             corte, o mesmo voo se repetia até o voo seguinte)
+arq_d       <- file.path(pasta_out, "d_cohen_por_data_largo.csv")
+data_evento <- as.Date("2026-02-13")            # início provável do acamamento
+como_data   <- function(d) as.Date(d, format = "%d.%m.%y")
+
+dl <- read.csv2(arq_d, check.names = FALSE)     # gravado com write.csv2 (; e ,)
+rownames(dl) <- dl$preditor
+datas <- setdiff(names(dl), "preditor")
+x_ms  <- como_data(datas)
+pega  <- function(p) as.numeric(dl[p, datas])
+
+# Eixo x com a data de cada ponto (dd/mm), na escala real do tempo
+eixo_datas <- function(x) {
+  axis(1, at = x, labels = format(x, "%d/%m"), las = 2, cex.axis = 0.8)
+}
+# Linhas de referência: zero e efeito grande (|d| = 0,8)
+referencias <- function(xmax) {
+  abline(h = 0, lty = 3, col = "grey50")
+  abline(h = c(-0.8, 0.8), lty = 2, col = "grey80")
+  text(as.Date("2026-01-10"), 0.8, "efeito grande", adj = c(0.5, -0.4), cex = 0.7, col = "grey45")
+  abline(v = data_evento, lty = 2, col = "#b2182b")
+}
+xlim_ <- c(as.Date("2025-11-10"), as.Date("2026-02-17"))
+ylim_ <- c(-1.4, 1.2)
+rot_y <- "d de Cohen (+ = maior onde acamou)"
+
+# ---- Figura A: índices espectrais por data de corte
+fig_d_espectral <- function() {
+  par(mar = c(5.5, 4.8, 1, 1))
+  plot(NA, xlim = xlim_, ylim = ylim_, xaxt = "n", las = 1, xlab = "", ylab = rot_y)
+  title(xlab = "Data de corte (dados at\u00e9)", line = 4)
+  eixo_datas(x_ms); referencias(xlim_[2])
+  lines(x_ms, pega("ndvi_t0"),  type = "o", pch = 19, lty = 1, lwd = 2, col = "#1b7837")
+  lines(x_ms, pega("ndre_t0"),  type = "o", pch = 1,  lty = 2, lwd = 2, col = "#1b7837")
+  lines(x_ms, pega("cvnir_t0"), type = "o", pch = 15, lty = 1, lwd = 2, col = "grey40")
+  legend("topleft", c("NDVI", "NDRE", "Textura do NIR"),
+         col = c("#1b7837", "#1b7837", "grey40"), pch = c(19, 1, 15), lty = c(1, 2, 1),
+         lwd = 2, bty = "n", cex = 0.8)
+}
+
+# ---- Figura B: métricas LiDAR por voo
+# Para cada data de corte, o voo LiDAR usado é o último até ela; fica a primeira
+# data de corte de cada voo.
+voo_do_corte <- sapply(datas, function(d) {
+  v <- usar[como_data(usar) <= como_data(d)]
+  if (length(v)) tail(v, 1) else NA })
+prim <- !is.na(voo_do_corte) & !duplicated(voo_do_corte)
+lid  <- data.frame(voo        = como_data(voo_do_corte[prim]),
+                   rugosidade = pega("zsd_ult")[prim],
+                   cresc_ult  = pega("cresc_ult")[prim],
+                   cresc_acum = pega("cresc_acum")[prim])
+
+fig_d_lidar <- function() {
+  par(mar = c(5.5, 4.8, 1, 1))
+  plot(NA, xlim = xlim_, ylim = ylim_, xaxt = "n", las = 1, xlab = "", ylab = rot_y)
+  title(xlab = "Data do voo LiDAR", line = 4)
+  eixo_datas(lid$voo); referencias(xlim_[2])
+  lines(lid$voo, lid$cresc_ult,  type = "o", pch = 19, lty = 1, lwd = 2, col = "#1b7837")
+  lines(lid$voo, lid$cresc_acum, type = "o", pch = 1,  lty = 2, lwd = 2, col = "#1b7837")
+  lines(lid$voo, lid$rugosidade, type = "o", pch = 15, lty = 1, lwd = 2, col = "grey40")
+  legend("topleft", c("Crescimento desde o voo anterior", "Crescimento acumulado desde 26/11",
+                         "Rugosidade do dossel"),
+         col = c("#1b7837", "#1b7837", "grey40"), pch = c(19, 1, 15), lty = c(1, 2, 1),
+         lwd = 2, bty = "n", cex = 0.8)
+}
+
+fig_d_espectral()
+png(file.path(pasta_out, "fig_d_cohen_espectral.png"), width = 2000, height = 1500, res = 300)
+fig_d_espectral(); dev.off()
+
+fig_d_lidar()
+png(file.path(pasta_out, "fig_d_cohen_lidar.png"), width = 2000, height = 1500, res = 300)
+fig_d_lidar(); dev.off()
+
+
+# ---- 15d. Figura da AUC por data de corte ---------------------------------------
+# Mesmo padrão das figuras do d de Cohen. Lê o CSV gravado pela seção 15.
+tc <- read.csv(file.path(pasta_out, "predicao_por_data_de_corte.csv"))
+x_tc <- as.Date(tc$corte, format = "%d.%m.%y")
+
+fig_auc <- function() {
+  par(mar = c(5.5, 4.8, 1, 1))
+  plot(x_tc, tc$auc_lr, type = "n", ylim = c(0.4, 1), xaxt = "n", yaxt = "n",
+       xlab = "", ylab = "AUC")
+  axis(1, at = x_tc, labels = format(x_tc, "%d/%m"), las = 2, cex.axis = 0.8)
+  yt <- seq(0.4, 1, 0.1)
+  axis(2, at = yt, labels = format(yt, nsmall = 1, decimal.mark = ","), las = 1)
+  title(xlab = "Data de corte (dados at\u00e9)", line = 4)
+  abline(h = 0.5, lty = 3, col = "grey50")
+  text(x_tc[1], 0.5, "acaso", adj = c(0, -0.5), cex = 0.8, col = "grey40")
+  abline(v = data_evento, lty = 2, col = "#b2182b")
+  lines(x_tc, tc$auc_lr, type = "o", pch = 19, lty = 1, lwd = 2, col = "#1b7837")
+  lines(x_tc, tc$auc_rf, type = "o", pch = 1,  lty = 2, lwd = 2, col = "grey40")
+  legend("bottomleft", c("Regress\u00e3o log\u00edstica", "Random Forest"),
+         col = c("#1b7837", "grey40"), pch = c(19, 1), lty = c(1, 2), lwd = 2,
+         bty = "n", cex = 0.85)
+}
+fig_auc()
+png(file.path(pasta_out, "fig_auc_por_data.png"), width = 2000, height = 1500, res = 300)
+fig_auc()
+dev.off()
+# Resultado obtido: AUC de 0,87 já em 26/11 (logística); mínimo em 30/01
+# (0,55 na logística, 0,70 no Random Forest), com o dossel fechado.
