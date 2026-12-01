@@ -41,8 +41,8 @@ O script `R/analise_acamamento.R` é dividido em seções numeradas, que devem s
 | 2 | 1 a 9, com `metrica <- "z_p50"` | Rodar a seção 9 duas vezes: `borda_excl <- 1` e depois `borda_excl <- 0` |
 | 3 | 10, 12 e 13 | A 13 usa o mapa de confusão com borda de 0 m |
 | 4 | 14 | Classificação multiespectral; depende das seções 5, 7 e 9 |
-| 5 | 15 e 15b | Predição por data de corte e testes de robustez |
-| 6 | 0 a 9 com `metrica <- "dsm_p95"`, depois 11 | A seção 11 junta os resultados das duas métricas |
+| 5 | 15, 15b, 15c e 15d | Predição por data de corte, testes de robustez e figuras (d de Cohen e AUC) |
+| 6 | 0 a 9 com `metrica <- "dsm_p95"`, depois 11 | A seção 11 junta os resultados das duas métricas e monta as Tabelas 16 e 17 |
 
 As sementes aleatórias são fixas (`set.seed(42)`). Mesmo assim, o Random Forest pode variar levemente entre versões do R e do pacote.
 
@@ -50,17 +50,20 @@ As sementes aleatórias são fixas (`set.seed(42)`). Mesmo assim, o Random Fores
 
 | Arquivo | Conteúdo |
 |---|---|
-| `densidade_por_voo.csv` | Pontos por célula em cada voo |
+| `densidade_por_voo.csv` | Total de pontos, pontos/m² e pontos por célula em cada voo |
 | `resumo_serie_dh.csv` | Mediana, percentis e % de quedas > 10 cm em cada intervalo |
 | `area_acamada_limiares.csv` | Área detectada e falso alarme por limiar |
 | `validacao_2702_borda1m.csv`, `..._borda0m.csv` | Matriz de confusão, PU, PP, F1 e kappa por limiar |
 | `registro_residual_f1.csv` | F1 para cada deslocamento da referência |
 | `comparacao_metricas.csv` | Mediana × percentil 95 da cota |
+| `tabela16.csv`, `tabela17.csv` | Validação (PU, PP, F1, kappa, área, falso alarme) e matriz de confusão em % das células |
+| `geometria_varredura_resumo.csv` | Distância transversal ao drone por classe de erro |
 | `comparacao_lidar_espectral.csv` | LiDAR × Random Forest nas mesmas células |
 | `predicao_por_data_de_corte.csv` | AUC, precisão média e captura por data de corte |
 | `predicao_robustez_blocos.csv` | AUC por tamanho de bloco e do modelo só com coordenadas |
 | `d_cohen_por_data_largo.csv` | d de Cohen por preditor e data (separador `;`, decimal `,`) |
 | `risco_acamamento_<data>.tif` | Probabilidade de acamamento por célula de 2 m |
+| `fig_*.png` | Figuras: F1 por limiar, registro residual, produtividade, d de Cohen e AUC por data de corte |
 
 ## Notas para quem for reproduzir
 
@@ -71,7 +74,7 @@ As sementes aleatórias são fixas (`set.seed(42)`). Mesmo assim, o Random Fores
 
 ## Como citar
 
-> BIANCHIN, L. C.; CUNHA, V. S. **Detecção e predição do acamamento em arroz irrigado com LiDAR e imagens multiespectrais embarcados em VANT**: código em R. Versão 1.0. 2026. Disponível em: https://github.com/viniciuscunhaitaqui-tech/acamamento-arroz-lidar.
+> BIANCHIN, L. C.; CUNHA, V. S. **Detecção e predição do acamamento em arroz irrigado com LiDAR e imagens multiespectrais embarcados em VANT**: código em R. Versão 1.1. 2026. Disponível em: https://github.com/viniciuscunhaitaqui-tech/acamamento-arroz-lidar.
 
 Os metadados de citação estão em [`CITATION.cff`](CITATION.cff); o GitHub mostra o botão "Cite this repository" a partir dele.
 
